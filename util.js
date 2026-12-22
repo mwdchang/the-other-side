@@ -1,17 +1,19 @@
+import * as THREE from 'three';
+
 /**
  * See https://threejsfundamentals.org/threejs/lessons/threejs-billboards.html
  * Basically a 3D sprite
  */
-function makeLabelCanvasTexture(baseWidth, size, name) {
-  const borderSize = 2;
+export function makeLabelCanvasTexture(baseWidth, size, name) {
+  const borderSize = 6;
   const ctx = document.createElement('canvas').getContext('2d');
-  const font =  `${size}px Tahoma`;
+  const font = `${size}px Tahoma, sans-serif`;
   ctx.font = font;
   // measure how long the name will be
   const textWidth = ctx.measureText(name).width;
 
   const doubleBorderSize = borderSize * 2;
-  const width = baseWidth + doubleBorderSize;
+  const width = Math.max(baseWidth, Math.ceil(textWidth)) + doubleBorderSize;
   const height = size + doubleBorderSize;
   ctx.canvas.width = width;
   ctx.canvas.height = height;
@@ -21,12 +23,11 @@ function makeLabelCanvasTexture(baseWidth, size, name) {
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
 
-  ctx.fillStyle = 'transparent';
   ctx.fillStyle = '#EEE';
   ctx.fillRect(0, 0, width, height);
 
-  // scale to fit but don't stretch
-  const scaleFactor = Math.min(1, baseWidth / textWidth);
+  // scale to fit only if text exceeds available width
+  const scaleFactor = Math.min(1, (width - doubleBorderSize) / Math.max(1, textWidth));
   ctx.translate(width / 2, height / 2);
   ctx.scale(scaleFactor, 1);
   ctx.fillStyle = 'black';
@@ -36,6 +37,7 @@ function makeLabelCanvasTexture(baseWidth, size, name) {
 
   // create texture
   const texture = new THREE.CanvasTexture(ctx.canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
   texture.minFilter = THREE.LinearFilter;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;

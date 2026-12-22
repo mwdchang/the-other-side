@@ -1,22 +1,32 @@
 <!DOCTYPE html>
 <html>
 <head>
+<meta charset="utf-8">
 <title>The other Side</title>
-<script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.15/lodash.core.min.js"></script>
-<script type="text/javascript" src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDK494xsiKCUDf7c6zao68iFjV18m_6NLM"></script>
-<script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/three.js/110/three.min.js"></script>
-<script type="text/javascript" src="https://d3js.org/d3.v5.min.js"></script>
-<script type="text/javascript" src="TrackballControls.js"></script>
-<script type="text/javascript" src="places.js"></script>
-<script type="text/javascript" src="util.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lodash@4.18.1/lodash.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.2/dist/d3.min.js"></script>
+<script async src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDluSlxIaRFmcJpghw5mdJxZUE5MlZrdSg&loading=async"></script>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+    }
+  }
+</script>
 <style>
 body, p {
   margin: 0;
-  font-family: Tahoma;
+  font-family: Tahoma, sans-serif;
+}
+
+body {
+  overflow: hidden;
+  background: #000;
 }
 
 p {
-  margin-bottom: 4px;
+  margin-bottom: 8px;
 }
 
 .control-panel {
@@ -25,50 +35,65 @@ p {
   flex-direction: column;
   top: 20px;
   left: 20px;
-  width: 20%;
-  height: 40%;
+  width: 280px;
+  max-width: calc(100vw - 40px);
+  box-sizing: border-box;
   background: #EEEEEE;
-  opacity: 0.8;
+  opacity: 0.9;
   border-radius: 8px;
-  padding: 10px;
+  padding: 12px;
   border: 2px solid #FFF;
 }
 
 .btn {
-  display:flex; 
-  align-items:center; 
-  padding: 5px; 
-  border:1px solid #888;
+  display: flex;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid #888;
   color: #EEE;
   background: #369;
   cursor: pointer;
+  user-select: none;
 }
 
 .btn:hover {
   background: #58B;
 }
 
+.status {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #333;
+  min-height: 16px;
+}
 
+.status.error {
+  color: #B00020;
+}
 </style>
 </head>
 <body>
   <div class="control-panel">
     <p>Enter a city name to see where it matches on the opposite side of the Earth.</p>
-    <div style="display:flex">
-      <input type="text" style="width:12rem; font-size:18px; background: #FFF; border:0; border: 1px solid #369; padding: 5px">
-      <div class="btn" onClick="findPlace()">Find</div>
+    <div style="display:flex; gap: 4px">
+      <input id="city-input" type="text" placeholder="e.g. Tokyo" style="flex:1; min-width:0; font-size:16px; background: #FFF; border: 1px solid #369; padding: 5px">
+      <div id="find-btn" class="btn">Find</div>
     </div>
     <br/>
-    <div style="display:flex; flex-wrap:wrap">
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap: 4px">
       <div>Examples:</div>
-      &nbsp;
-      <div class="btn" style="font-size: 12px; margin: 0 4px" onClick="lookup('Madrid')">Madrid</div>
-      <div class="btn" style="font-size: 12px; margin: 0 4px" onClick="lookup('Toronto')">Toronto</div>
-      <div class="btn" style="font-size: 12px; margin: 0 4px" onClick="lookup('Hong Kong')">Hong Kong</div>
+      <div class="btn example-btn" data-city="Madrid" style="font-size: 12px">Madrid</div>
+      <div class="btn example-btn" data-city="Toronto" style="font-size: 12px">Toronto</div>
+      <div class="btn example-btn" data-city="Hong Kong" style="font-size: 12px">Hong Kong</div>
     </div>
+    <div id="status" class="status"></div>
   </div>
 </body>
-<script>
+<script type="module">
+import * as THREE from 'three';
+import { TrackballControls } from 'three/addons/controls/TrackballControls.js';
+import { geoCode, reverseGeoCode } from './places.js';
+import { makeLabelCanvasTexture } from './util.js';
 
 const activeList = [];
 const W = window.innerWidth;
@@ -97,8 +122,8 @@ const camera = new THREE.PerspectiveCamera(
 );
 camera.position.set( 20, 40, 400 );
 
-// Trackball controlle;
-const controls = new THREE.TrackballControls( camera, renderer.domElement );
+// Trackball controls
+const controls = new TrackballControls( camera, renderer.domElement );
 controls.rotateSpeed = 4.0;
 controls.zoomSpeed = 4.0;
 controls.panSpeed = 0.8;
@@ -154,91 +179,113 @@ globe.add(mesh);
 
 function toPoint(lon, lat) {
   const radius = 150;
-  const phi   = (90-lat)*(Math.PI/180);
+  const phi   = (90 - lat) * (Math.PI / 180);
   const theta = (lon + 180) * (Math.PI / 180);
-  x = -((radius) * Math.sin(phi) * Math.cos(theta));
-  z = ((radius) * Math.sin(phi) * Math.sin(theta));
-  y = ((radius) * Math.cos(phi));
-  return {x, y, z};
+  const x = -((radius) * Math.sin(phi) * Math.cos(theta));
+  const z = ((radius) * Math.sin(phi) * Math.sin(theta));
+  const y = ((radius) * Math.cos(phi));
+  return { x, y, z };
 }
 
+function createLabelSprite(name, position) {
+  const texture = makeLabelCanvasTexture(60, 30, name);
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.position.set(position[0], position[1], position[2]);
+  const scaling = 14;
+  const aspect = texture.image.width / texture.image.height;
+  sprite.scale.set(scaling * aspect, scaling, 1);
+  return sprite;
+}
 
 /**
  * lat1, lng1, name1 - start
  * lat2, lng2, name2 - end
  */
 function tunnel(lng1, lat1, name1, lng2, lat2, name2) {
-  const line = new THREE.Geometry();
   const start = Object.values(toPoint(lng1, lat1));
   const end = Object.values(toPoint(lng2, lat2));
-  line.vertices.push(new THREE.Vector3(...start));
-  line.vertices.push(new THREE.Vector3(...end));
-  scene.add(new THREE.Line(line, new THREE.MeshBasicMaterial({ color: '#FF0' })));
+  const lineGeometry = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(...start),
+    new THREE.Vector3(...end)
+  ]);
+  scene.add(new THREE.Line(lineGeometry, new THREE.LineBasicMaterial({ color: '#FF0' })));
 
-  const scaling = 25;
+  scene.add(createLabelSprite(name1, start));
+  scene.add(createLabelSprite(name2, end));
+}
 
-  // Start label
-  const labelMaterialStart = new THREE.SpriteMaterial({
-    map: makeLabelCanvasTexture(name1.length * 8, 30, name1),
-    transparent: true,
-  });
-  const labelStart = new THREE.Sprite(labelMaterialStart);
-  labelStart.position.x = start[0];
-  labelStart.position.y = start[1];
-  labelStart.position.z = start[2];
-  labelStart.scale.x = scaling + name1.length; 
-  labelStart.scale.y = scaling; 
-  labelStart.scale.z = scaling; 
-  scene.add(labelStart);
-
-  // end label
-  const labelMaterialEnd = new THREE.SpriteMaterial({
-    map: makeLabelCanvasTexture(name2.length * 8, 30, name2),
-    transparent: true,
-  });
-  const labelEnd = new THREE.Sprite(labelMaterialEnd);
-  labelEnd.position.x = end[0];
-  labelEnd.position.y = end[1];
-  labelEnd.position.z = end[2];
-  labelEnd.scale.x = scaling + name2.length; 
-  labelEnd.scale.y = scaling; 
-  labelEnd.scale.z = scaling; 
-  scene.add(labelEnd);
+function setStatus(message, isError = false) {
+  const el = document.getElementById('status');
+  el.textContent = message;
+  el.classList.toggle('error', isError);
 }
 
 async function findPlace() {
-  const text = d3.select('input').node().value;
-  lookup(text);
-  d3.select('input').node().value = '';
+  const input = d3.select('#city-input').node();
+  const text = input.value.trim();
+  input.value = '';
+  await lookup(text);
 }
 
 async function lookup(nameStr) {
-  if (activeList.includes(nameStr) || nameStr === '') return;
+  const normalized = nameStr.trim().toLowerCase();
+  if (!normalized || activeList.includes(normalized)) return;
 
-  // 1. Get lat and lng 
-  const p1 = await geoCode(nameStr);
-  if (!p1) return null;
-  const latlng = { 
-    lat: p1.geometry.location.lat(),
-    lng: p1.geometry.location.lng()
-  };
-
-  // 2. Find opposite
-  const oppositeLng = latlng.lng <= 0 ? latlng.lng + 180 : latlng.lng - 180;
-  const oppositeLat = - latlng.lat;
-
-  // 3. Reverse geocode
-  let p2Name = '???';
+  setStatus(`Looking up ${nameStr}...`);
   try {
-    const p2 = await reverseGeoCode(oppositeLat, oppositeLng);
-    p2Name = p2? p2.address_components[0].short_name : '???';
-  } catch (e) {
-  }
+    // 1. Get lat and lng
+    const p1 = await geoCode(nameStr);
+    if (!p1) {
+      setStatus(`No results found for "${nameStr}".`, true);
+      return;
+    }
+    const latlng = {
+      lat: p1.geometry.location.lat(),
+      lng: p1.geometry.location.lng()
+    };
 
-  tunnel(
-    latlng.lng, latlng.lat, nameStr,
-    oppositeLng, oppositeLat, p2Name);
+    // 2. Find opposite
+    const oppositeLng = latlng.lng <= 0 ? latlng.lng + 180 : latlng.lng - 180;
+    const oppositeLat = -latlng.lat;
+
+    // 3. Reverse geocode
+    let p2Name = 'Ocean / Uninhabited';
+    try {
+      const p2 = await reverseGeoCode(oppositeLat, oppositeLng);
+      p2Name = p2 ? p2.address_components[0].short_name : 'Ocean / Uninhabited';
+    } catch (e) {
+      // Reverse geocoding over oceans often returns ZERO_RESULTS
+    }
+
+    activeList.push(normalized);
+    tunnel(
+      latlng.lng, latlng.lat, nameStr,
+      oppositeLng, oppositeLat, p2Name);
+    setStatus(`${nameStr} ↔ ${p2Name}`);
+  } catch (err) {
+    console.error(err);
+    setStatus(err?.message || 'Geocoding failed. Check your Google Maps API key.', true);
+  }
 }
+
+document.getElementById('find-btn').addEventListener('click', findPlace);
+document.getElementById('city-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') findPlace();
+});
+document.querySelectorAll('.example-btn').forEach((btn) => {
+  btn.addEventListener('click', () => lookup(btn.dataset.city));
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  controls.handleResize();
+});
 
 
 function render() {
@@ -246,21 +293,22 @@ function render() {
 }
 
 function animate() {
-	requestAnimationFrame( animate );
-	controls.update();
+  requestAnimationFrame(animate);
+  controls.update();
   render();
 }
 
 
 const loader = new THREE.TextureLoader();
 loader.load('2_no_clouds_8k.jpg', function (texture) {
-  const material = new THREE.MeshBasicMaterial({ 
-    map: texture, 
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.MeshBasicMaterial({
+    map: texture,
     opacity: 0.8,
     wireframe: false,
     transparent: true
   });
-  const mesh = new THREE.Mesh( sphere, material );
+  const mesh = new THREE.Mesh(sphere, material);
   globe.add(mesh);
   animate();
 });
